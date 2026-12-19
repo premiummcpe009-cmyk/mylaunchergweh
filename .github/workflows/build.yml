@@ -1,0 +1,68 @@
+name: Build Launcher APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      # Mode HP: kalau di root repo cuma ada file .zip (tanpa settings.gradle), zip itu diekstrak otomatis.
+      - name: Siapkan sumber project
+        run: |
+          if [ -f settings.gradle ]; then
+            DIR=.
+          else
+            Z=$(ls *.zip 2>/dev/null | head -n1 || true)
+            if [ -z "$Z" ]; then
+              echo "::error::settings.gradle tidak ketemu dan tidak ada file .zip di root repo"
+              exit 1
+            fi
+            mkdir -p _src
+            unzip -q -o "$Z" -d _src
+            DIR=$(dirname "$(find _src -name settings.gradle | head -n1)")
+          fi
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Project dir: $DIR"
+
+      - name: Pasang JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Pasang Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Buat keystore (sekali pakai, untuk build ini)
+        run: |
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/ci.keystore" \
+            -alias glass -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass glasspass -keypass glasspass \
+            -dname "CN=Glass Launcher,O=Local,C=ID"
+          echo "KS_PATH=$RUNNER_TEMP/ci.keystore" >> "$GITHUB_ENV"
+          echo "KS_PASS=glasspass" >> "$GITHUB_ENV"
+          echo "KS_ALIAS=glass" >> "$GITHUB_ENV"
+
+      - name: Build APK release
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Siapkan hasil
+        run: |
+          mkdir -p dist
+          cp "$PROJECT_DIR"/app/build/outputs/apk/release/*.apk dist/GlassLauncher.apk
+          ls -la dist
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlassLauncher-APK
+          path: dist/GlassLauncher.apk
+          if-no-files-found: error
