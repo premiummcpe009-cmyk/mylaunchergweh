@@ -11,20 +11,32 @@ jobs:
       - name: Ambil kode
         uses: actions/checkout@v4
 
-      # Mode HP: kalau di root repo cuma ada file .zip (tanpa settings.gradle), zip itu diekstrak otomatis.
       - name: Siapkan sumber project
+        shell: bash
         run: |
+          set -euo pipefail
           if [ -f settings.gradle ]; then
             DIR=.
           else
-            Z=$(ls *.zip 2>/dev/null | head -n1 || true)
-            if [ -z "$Z" ]; then
-              echo "::error::settings.gradle tidak ketemu dan tidak ada file .zip di root repo"
-              exit 1
+            PREFERRED_ZIP="GlassLauncher-build-fixed.zip"
+            if [ -f "$PREFERRED_ZIP" ]; then
+              Z="$PREFERRED_ZIP"
+            else
+              mapfile -t ZIPS < <(find . -maxdepth 1 -type f -iname '*.zip' -printf '%f\n' | sort)
+              if [ "${#ZIPS[@]}" -ne 1 ]; then
+                echo "::error::Letakkan hanya satu ZIP project di root repo, atau gunakan nama $PREFERRED_ZIP. ZIP ditemukan: ${ZIPS[*]:-tidak ada}"
+                exit 1
+              fi
+              Z="${ZIPS[0]}"
             fi
             mkdir -p _src
             unzip -q -o "$Z" -d _src
-            DIR=$(dirname "$(find _src -name settings.gradle | head -n1)")
+            SETTINGS_FILE="$(find _src -name settings.gradle -type f -print -quit)"
+            if [ -z "$SETTINGS_FILE" ]; then
+              echo "::error::settings.gradle tidak ditemukan di dalam $Z"
+              exit 1
+            fi
+            DIR="$(dirname "$SETTINGS_FILE")"
           fi
           echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
           echo "Project dir: $DIR"
@@ -56,9 +68,15 @@ jobs:
 
       - name: Siapkan hasil
         run: |
+          set -euo pipefail
           mkdir -p dist
-          cp "$PROJECT_DIR"/app/build/outputs/apk/release/*.apk dist/GlassLauncher.apk
-          ls -la dist
+          APK="$(find "$PROJECT_DIR/app/build/outputs/apk/release" -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "::error::APK release tidak ditemukan"
+            exit 1
+          fi
+          cp "$APK" dist/GlassLauncher.apk
+          ls -lah dist
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
